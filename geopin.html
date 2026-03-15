@@ -1,0 +1,656 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GeoPin</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg: #ffffff; --bg2: #f5f5f3; --bg3: #eeede9;
+      --text: #111111; --text2: #666666;
+      --border: rgba(0,0,0,0.12); --border2: rgba(0,0,0,0.22);
+      --info-bg: #e6f1fb; --info-text: #185fa5;
+      --danger-text: #a32d2d; --danger-border: rgba(163,45,45,0.4);
+      --radius: 8px; --radius-lg: 12px;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #1a1a1a; --bg2: #242424; --bg3: #2e2e2e;
+        --text: #f0f0f0; --text2: #999999;
+        --border: rgba(255,255,255,0.12); --border2: rgba(255,255,255,0.22);
+        --info-bg: #0c2f50; --info-text: #85b7eb;
+        --danger-text: #f09595; --danger-border: rgba(240,149,149,0.4);
+      }
+    }
+
+    html, body { height: 100%; font-family: system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); }
+    #app { display: flex; flex-direction: column; height: 100vh; }
+
+    /* topbar */
+    #topbar { display: flex; align-items: center; gap: 10px; padding: 9px 16px; border-bottom: 0.5px solid var(--border); background: var(--bg); z-index: 1000; flex-shrink: 0; }
+    #topbar h1 { font-size: 15px; font-weight: 600; letter-spacing: -0.3px; }
+    #pin-count { font-size: 11px; color: var(--text2); background: var(--bg2); padding: 3px 9px; border-radius: 20px; }
+    .spacer { flex: 1; }
+    #size-ctrl { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text2); }
+    #size-ctrl input[type=range] { width: 72px; cursor: pointer; }
+    #size-label { min-width: 50px; font-size: 12px; }
+    .tb-btn { font-size: 12px; padding: 5px 13px; border: 0.5px solid var(--border2); border-radius: 6px; background: transparent; color: var(--text); cursor: pointer; font-family: inherit; transition: background 0.15s; }
+    .tb-btn:hover { background: var(--bg2); }
+
+    /* filter bar */
+    #filter-bar { display: flex; gap: 5px; padding: 7px 16px; border-bottom: 0.5px solid var(--border); background: var(--bg); overflow-x: auto; flex-shrink: 0; scrollbar-width: none; align-items: center; }
+    #filter-bar::-webkit-scrollbar { display: none; }
+    .cat-pill { font-size: 11px; padding: 3px 10px; border-radius: 20px; border: 0.5px solid var(--border); background: transparent; cursor: pointer; white-space: nowrap; font-family: inherit; color: var(--text2); transition: all 0.15s; }
+
+    /* map */
+    #map-wrap { flex: 1; position: relative; min-height: 0; }
+    #map { position: absolute; inset: 0; width: 100%; height: 100%; }
+    #map, .leaflet-grab, .leaflet-dragging .leaflet-grab { cursor: crosshair !important; }
+
+    /* locate btn */
+    #locate-btn { position: absolute; bottom: 90px; right: 10px; z-index: 1000; width: 34px; height: 34px; background: var(--bg); border: 0.5px solid var(--border2); border-radius: var(--radius); cursor: pointer; font-size: 17px; display: flex; align-items: center; justify-content: center; box-shadow: 0 1px 4px rgba(0,0,0,0.18); }
+    #locate-btn:hover { background: var(--bg2); }
+
+    /* toast */
+    #toast { position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%); font-size: 12px; color: var(--text2); background: var(--bg); padding: 6px 16px; border-radius: 20px; border: 0.5px solid var(--border); pointer-events: none; z-index: 900; transition: opacity 0.6s; white-space: nowrap; }
+
+    /* leaflet overrides */
+    .leaflet-control-zoom { border: 0.5px solid var(--border2) !important; border-radius: var(--radius) !important; overflow: hidden; box-shadow: none !important; }
+    .leaflet-control-zoom a { background: var(--bg) !important; color: var(--text) !important; border-bottom-color: var(--border) !important; }
+    .leaflet-control-zoom a:hover { background: var(--bg2) !important; }
+    .leaflet-marker-icon { background: none !important; border: none !important; box-shadow: none !important; }
+
+    /* pin bubbles */
+    .gp-bubble { background: #fff; border-radius: var(--radius); border-top: 2.5px solid #888; padding: 5px 9px; box-shadow: 0 2px 12px rgba(0,0,0,0.16); cursor: pointer; font-family: system-ui, -apple-system, sans-serif; position: relative; display: inline-block; min-width: 60px; }
+    .gp-bubble::after { content: ''; position: absolute; bottom: -7px; left: 14px; border-left: 6px solid transparent; border-right: 6px solid transparent; border-top: 7px solid #fff; filter: drop-shadow(0 2px 2px rgba(0,0,0,0.1)); }
+    .gp-bubble.sm { max-width: 88px; padding: 3px 7px; }
+    .gp-bubble.md { max-width: 160px; }
+    .gp-bubble.lg { max-width: 260px; padding: 9px 12px; }
+    .gp-cat { font-size: 9px; font-weight: 700; letter-spacing: 0.5px; text-transform: uppercase; margin-bottom: 1px; }
+    .gp-title { font-size: 12px; font-weight: 500; line-height: 1.3; color: #111; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .gp-bubble.lg .gp-title { white-space: normal; font-size: 13px; }
+    .gp-desc { font-size: 11px; color: #555; margin-top: 3px; line-height: 1.4; display: none; }
+    .gp-bubble.lg .gp-desc { display: block; }
+    .gp-link { font-size: 10px; color: #378ADD; margin-top: 2px; display: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .gp-bubble.lg .gp-link { display: block; }
+    .gp-img { width: 100%; border-radius: 5px; margin-top: 5px; display: none; max-height: 90px; object-fit: cover; }
+    .gp-bubble.lg .gp-img { display: block; }
+
+    /* modals */
+    .modal-bg { position: fixed; inset: 0; background: rgba(0,0,0,0.45); z-index: 9000; display: none; align-items: center; justify-content: center; }
+    .modal-box { background: var(--bg); border-radius: var(--radius-lg); border: 0.5px solid var(--border2); padding: 24px; width: 400px; max-height: 90vh; overflow-y: auto; }
+    .modal-box h2 { font-size: 15px; font-weight: 600; margin-bottom: 16px; }
+    .field { margin-bottom: 11px; }
+    .field label { font-size: 11px; color: var(--text2); display: block; margin-bottom: 3px; }
+    .field input, .field textarea, .field select { width: 100%; font-size: 13px; font-family: inherit; border: 0.5px solid var(--border2); border-radius: 6px; padding: 7px 10px; background: var(--bg); color: var(--text); resize: vertical; outline: none; }
+    .field input:focus, .field textarea:focus, .field select:focus { border-color: var(--info-text); box-shadow: 0 0 0 3px var(--info-bg); }
+    .field textarea { min-height: 64px; }
+    .modal-row { display: flex; gap: 8px; margin-top: 16px; }
+    .btn-primary { flex: 1; padding: 9px; background: var(--info-bg); color: var(--info-text); border: none; border-radius: 6px; font-size: 13px; font-weight: 500; cursor: pointer; font-family: inherit; }
+    .btn-primary:hover { opacity: 0.85; }
+    .btn-cancel { padding: 9px 16px; background: transparent; border: 0.5px solid var(--border2); border-radius: 6px; font-size: 13px; cursor: pointer; font-family: inherit; color: var(--text); }
+    .btn-cancel:hover { background: var(--bg2); }
+    .btn-danger { padding: 9px 14px; background: transparent; border: 0.5px solid var(--danger-border); border-radius: 6px; font-size: 13px; cursor: pointer; font-family: inherit; color: var(--danger-text); }
+    .btn-danger:hover { background: rgba(163,45,45,0.06); }
+
+    /* image upload area */
+    #img-upload-area { border: 1.5px dashed var(--border2); border-radius: 8px; padding: 14px 12px; text-align: center; cursor: pointer; transition: border-color 0.15s, background 0.15s; position: relative; }
+    #img-upload-area:hover, #img-upload-area.drag-over { border-color: var(--info-text); background: var(--info-bg); }
+    #img-upload-area p { font-size: 12px; color: var(--text2); pointer-events: none; }
+    #img-upload-area span { font-size: 11px; color: var(--text2); opacity: 0.7; pointer-events: none; }
+    #img-file-input { display: none; }
+    #img-preview-wrap { margin-top: 8px; position: relative; display: none; }
+    #img-preview { width: 100%; max-height: 140px; object-fit: cover; border-radius: 6px; display: block; }
+    #img-remove { position: absolute; top: 5px; right: 5px; background: rgba(0,0,0,0.55); color: #fff; border: none; border-radius: 50%; width: 22px; height: 22px; font-size: 13px; cursor: pointer; display: flex; align-items: center; justify-content: center; line-height: 1; }
+
+    /* category manager */
+    #cat-list { display: flex; flex-direction: column; gap: 6px; margin-bottom: 14px; max-height: 300px; overflow-y: auto; }
+    .cat-row { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border: 0.5px solid var(--border); border-radius: 8px; background: var(--bg2); }
+    .cat-row-name { flex: 1; font-size: 13px; border: none; background: transparent; color: var(--text); outline: none; font-family: inherit; }
+    .cat-row-color { width: 28px; height: 28px; border: 0.5px solid var(--border); border-radius: 50%; padding: 0; cursor: pointer; background: none; flex-shrink: 0; }
+    .cat-row-del { background: none; border: none; cursor: pointer; font-size: 18px; color: var(--text2); padding: 0 2px; flex-shrink: 0; line-height: 1; }
+    .cat-row-del:hover { color: var(--danger-text); }
+    #add-cat-row { display: flex; gap: 8px; align-items: center; }
+    #new-cat-name { flex: 1; font-size: 13px; font-family: inherit; border: 0.5px solid var(--border2); border-radius: 6px; padding: 7px 10px; background: var(--bg); color: var(--text); outline: none; }
+    #new-cat-name:focus { border-color: var(--info-text); box-shadow: 0 0 0 3px var(--info-bg); }
+    #new-cat-color { width: 36px; height: 36px; border: 0.5px solid var(--border2); border-radius: 6px; padding: 2px; cursor: pointer; background: var(--bg); flex-shrink: 0; }
+    #add-cat-btn { padding: 7px 14px; font-size: 13px; font-family: inherit; background: var(--bg2); border: 0.5px solid var(--border2); border-radius: 6px; cursor: pointer; color: var(--text); white-space: nowrap; }
+    #add-cat-btn:hover { background: var(--bg3); }
+  </style>
+</head>
+<body>
+<div id="app">
+  <div id="topbar">
+    <h1>GeoPin</h1>
+    <span id="pin-count">0 pins</span>
+    <div class="spacer"></div>
+    <div id="size-ctrl">
+      <span>Labels</span>
+      <input type="range" min="0" max="2" step="1" value="1" id="size-range" />
+      <span id="size-label">normal</span>
+    </div>
+    <button class="tb-btn" id="cat-mgr-btn">⚙ Categories</button>
+  </div>
+  <div id="filter-bar"></div>
+  <div id="map-wrap">
+    <div id="map"></div>
+    <button id="locate-btn" title="Jump to my location">◎</button>
+    <div id="toast">Click anywhere on the map to add a pin</div>
+  </div>
+</div>
+
+<!-- Pin modal -->
+<div class="modal-bg" id="pin-modal-bg">
+  <div class="modal-box">
+    <h2 id="pin-modal-title">Add a pin</h2>
+    <div class="field"><label>Title *</label><input id="f-title" placeholder="What is this?" /></div>
+    <div class="field"><label>Category</label><select id="f-cat"></select></div>
+    <div class="field"><label>Description</label><textarea id="f-desc" placeholder="Details, contact info, dates..."></textarea></div>
+    <div class="field">
+      <label>Image</label>
+      <div id="img-upload-area">
+        <p>Drop an image here or click to upload</p>
+        <span>JPG, PNG, GIF, WebP · max 5 MB</span>
+        <input type="file" id="img-file-input" accept="image/*" />
+      </div>
+      <div id="img-preview-wrap">
+        <img id="img-preview" src="" alt="" />
+        <button id="img-remove" title="Remove image">×</button>
+      </div>
+    </div>
+    <div class="field"><label>Link (URL)</label><input id="f-link" placeholder="https://..." /></div>
+    <div class="modal-row">
+      <button class="btn-cancel" id="pin-cancel">Cancel</button>
+      <button class="btn-danger" id="pin-delete" style="display:none">Delete</button>
+      <button class="btn-primary" id="pin-save">Save pin</button>
+    </div>
+  </div>
+</div>
+
+<!-- Category manager modal -->
+<div class="modal-bg" id="cat-modal-bg">
+  <div class="modal-box">
+    <h2>Manage categories</h2>
+    <div id="cat-list"></div>
+    <div id="add-cat-row">
+      <input id="new-cat-name" placeholder="New category name" />
+      <input type="color" id="new-cat-color" value="#378ADD" />
+      <button id="add-cat-btn">+ Add</button>
+    </div>
+    <div class="modal-row">
+      <button class="btn-cancel" id="cat-cancel">Cancel</button>
+      <button class="btn-primary" id="cat-save">Save categories</button>
+    </div>
+  </div>
+</div>
+
+<script>
+// ── Default categories (location-centric) ─────────────────────────────────
+const DEFAULT_CATS = [
+  { id:'jobs',    name:'Jobs & Hire',    color:'#1D9E75' },
+  { id:'events',  name:'Events',         color:'#7F77DD' },
+  { id:'retail',  name:'Retail & Shops', color:'#D85A30' },
+  { id:'deals',   name:'Deals & Offers', color:'#BA7515' },
+  { id:'alerts',  name:'Lost & Found',   color:'#E24B4A' },
+  { id:'notices', name:'Notices',        color:'#378ADD' },
+  { id:'services',name:'Services',       color:'#D4537E' },
+  { id:'venting', name:'Venting',        color:'#7B5EA7' },
+];
+
+// ── Demo pins — one per category, scattered near Adelaide CBD ─────────────
+const DEMO_PINS = [
+  {
+    id:'demo_jobs', title:'Barista Wanted — Full Time',
+    cat:'jobs', desc:'Busy specialty coffee bar on Rundle St seeking experienced barista. $28/hr + tips. Start ASAP.',
+    link:'mailto:jobs@beanscene.com.au', img:'', lat:-34.9218, lng:138.6024
+  },
+  {
+    id:'demo_jobs2', title:'Kitchen Hand — Weekends',
+    cat:'jobs', desc:'Italian restaurant in Gouger St looking for reliable kitchen hand. Sat & Sun 10am–3pm. Cash in hand. No experience needed.',
+    link:'', img:'', lat:-34.9301, lng:138.5972
+  },
+  {
+    id:'demo_jobs3', title:'Retail Assistant — Part Time',
+    cat:'jobs', desc:'Boutique homewares store on Norwood Parade. 15–20 hrs/week. Friendly team, staff discount. Email resume to hello@kasperhome.com.au.',
+    link:'mailto:hello@kasperhome.com.au', img:'', lat:-34.9213, lng:138.6312
+  },
+  {
+    id:'demo_jobs4', title:'Delivery Driver — Flexible Hours',
+    cat:'jobs', desc:'Local courier company hiring drivers with own vehicle. Set your own hours. $22/hr + fuel allowance. Apply via the link.',
+    link:'https://example.com/apply', img:'', lat:-34.9355, lng:138.5891
+  },
+  {
+    id:'demo_events', title:'Friday Night Jazz @ The Stag',
+    cat:'events', desc:'Live jazz every Friday 7–10pm. Free entry. BYO welcome. The Stag Public House, 299 Rundle St.',
+    link:'https://thestagpublichouse.com.au', img:'', lat:-34.9245, lng:138.6142
+  },
+  {
+    id:'demo_retail', title:'Record Fair — This Weekend',
+    cat:'retail', desc:'200+ vendors. Vinyl, cassettes, music memorabilia. Sat & Sun 10am–5pm. Adelaide Showground.',
+    link:'', img:'', lat:-34.9157, lng:138.5835
+  },
+  {
+    id:'demo_deals', title:'50% Off Lunch — Thai Kitchen',
+    cat:'deals', desc:'Half-price mains every weekday 11:30am–2pm. Dine in only. Show this pin at the counter.',
+    link:'', img:'', lat:-34.9278, lng:138.6001
+  },
+  {
+    id:'demo_alerts', title:'Lost Cat — Ginger Tabby \'Mango\'',
+    cat:'alerts', desc:'Missing since Tuesday near Prospect Rd. Microchipped. Very friendly. Please call 0412 000 111.',
+    link:'', img:'', lat:-34.9088, lng:138.5946
+  },
+  {
+    id:'demo_notices', title:'Footpath Closure — King William St',
+    cat:'notices', desc:'Southbound footpath between North Tce and Currie St closed until 14 April for utility works.',
+    link:'', img:'', lat:-34.9235, lng:138.5999
+  },
+  {
+    id:'demo_services', title:'Mobile Dog Grooming',
+    cat:'services', desc:'We come to you. All breeds. Mon–Sat. Book via SMS or WhatsApp. Flat rate $65 small, $85 large.',
+    link:'sms:0411222333', img:'', lat:-34.9312, lng:138.6078
+  },
+  {
+    id:'demo_vent1', title:'Dishonest Landlord — Avoid',
+    cat:'venting', desc:'Property manager at this building withheld bond without justification and ignored maintenance requests for months. Document everything before signing.',
+    link:'', img:'', lat:-34.9268, lng:138.6055
+  },
+  {
+    id:'demo_vent2', title:'Racial Harassment Reported Here',
+    cat:'venting', desc:'Multiple people have reported verbal abuse near this corner at night. Stay alert, travel with others after dark, and report incidents to SAPOL on 131 444.',
+    link:'', img:'', lat:-34.9189, lng:138.5978
+  },
+];
+
+const SIZE_CLASSES = ['sm', 'md', 'lg'];
+const SIZE_LABELS  = ['compact', 'normal', 'large'];
+
+const DEFAULT_LAT  = -34.9270;
+const DEFAULT_LNG  = 138.6000;
+const DEFAULT_ZOOM = 15;
+
+// ── State ─────────────────────────────────────────────────────────────────
+let db, map;
+let pins          = [];
+let cats          = [];
+let markers       = {};
+let activeFilters = new Set();
+let currentSize   = 1;
+let editingPinId  = null;
+let pendingLatLng = null;
+let editingCats   = [];
+let currentImgB64 = '';   // base64 data URL of staged image
+
+// ── IndexedDB (version 3, two stores) ────────────────────────────────────
+function openDB() {
+  return new Promise((res, rej) => {
+    const req = indexedDB.open('geopin_v6', 1);
+    req.onupgradeneeded = e => {
+      const d = e.target.result;
+      if (!d.objectStoreNames.contains('pins')) d.createObjectStore('pins', { keyPath: 'id' });
+      if (!d.objectStoreNames.contains('cats')) d.createObjectStore('cats', { keyPath: 'id' });
+    };
+    req.onsuccess = e => res(e.target.result);
+    req.onerror   = rej;
+  });
+}
+function storeGetAll(name) {
+  return new Promise((res, rej) => {
+    const req = db.transaction(name, 'readonly').objectStore(name).getAll();
+    req.onsuccess = e => res(e.target.result); req.onerror = rej;
+  });
+}
+function storePut(name, obj) {
+  return new Promise((res, rej) => {
+    const tx = db.transaction(name, 'readwrite'); tx.objectStore(name).put(obj);
+    tx.oncomplete = res; tx.onerror = rej;
+  });
+}
+function storeDelete(name, id) {
+  return new Promise((res, rej) => {
+    const tx = db.transaction(name, 'readwrite'); tx.objectStore(name).delete(id);
+    tx.oncomplete = res; tx.onerror = rej;
+  });
+}
+function storeClear(name) {
+  return new Promise((res, rej) => {
+    const tx = db.transaction(name, 'readwrite'); tx.objectStore(name).clear();
+    tx.oncomplete = res; tx.onerror = rej;
+  });
+}
+
+// ── Helpers ───────────────────────────────────────────────────────────────
+function catById(id)  { return cats.find(c => c.id === id) || { id, name: id, color: '#888' }; }
+function catColor(id) { return catById(id).color; }
+function catName(id)  { return catById(id).name; }
+function escHtml(s)   { return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+
+// ── Pin rendering ─────────────────────────────────────────────────────────
+function makeBubbleHTML(pin) {
+  const sc  = SIZE_CLASSES[currentSize];
+  const col = catColor(pin.cat);
+  return `<div class="gp-bubble ${sc}" style="border-top-color:${col}">
+    <div class="gp-cat" style="color:${col}">${escHtml(catName(pin.cat))}</div>
+    <div class="gp-title">${escHtml(pin.title)}</div>
+    ${pin.desc ? `<div class="gp-desc">${escHtml(pin.desc)}</div>` : ''}
+    ${pin.link ? `<div class="gp-link">${escHtml(pin.link)}</div>` : ''}
+    ${pin.img  ? `<img class="gp-img" src="${pin.img}" alt="" />` : ''}
+  </div>`;
+}
+
+function addMarker(pin) {
+  if (markers[pin.id]) { map.removeLayer(markers[pin.id]); delete markers[pin.id]; }
+  if (!activeFilters.has(pin.cat)) return;
+  const icon = L.divIcon({ className: '', html: makeBubbleHTML(pin), iconAnchor: [0, 0] });
+  const m = L.marker([pin.lat, pin.lng], { icon }).addTo(map);
+  m.on('click', e => { L.DomEvent.stopPropagation(e); openEditPin(pin); });
+  markers[pin.id] = m;
+}
+
+function refreshAllMarkers() {
+  Object.values(markers).forEach(m => map.removeLayer(m));
+  markers = {};
+  pins.forEach(addMarker);
+  updateCount();
+}
+
+function updateCount() {
+  const n = pins.filter(p => activeFilters.has(p.cat)).length;
+  document.getElementById('pin-count').textContent = n + ' pin' + (n !== 1 ? 's' : '');
+}
+
+// ── Filter bar ────────────────────────────────────────────────────────────
+function buildFilterBar() {
+  const fb = document.getElementById('filter-bar');
+  fb.innerHTML = '';
+  activeFilters = new Set(cats.map(c => c.id));
+
+  const allPill = document.createElement('button');
+  allPill.className = 'cat-pill';
+  allPill.textContent = 'All';
+  allPill.style.cssText = 'background:#1a1a1a;color:#fff;border-color:#1a1a1a;font-weight:600';
+  allPill.addEventListener('click', () => {
+    const allActive = cats.every(c => activeFilters.has(c.id));
+    if (allActive) {
+      activeFilters.clear();
+      allPill.style.cssText = 'background:transparent;color:var(--text2);border-color:var(--border);font-weight:600';
+      fb.querySelectorAll('.cat-pill[data-cat]').forEach(p => {
+        p.style.cssText = 'background:transparent;color:var(--text2);border-color:var(--border)';
+      });
+    } else {
+      activeFilters = new Set(cats.map(c => c.id));
+      allPill.style.cssText = 'background:#1a1a1a;color:#fff;border-color:#1a1a1a;font-weight:600';
+      fb.querySelectorAll('.cat-pill[data-cat]').forEach(p => {
+        const col = catColor(p.dataset.cat);
+        p.style.cssText = `background:${col}22;color:${col};border-color:${col}55`;
+      });
+    }
+    refreshAllMarkers();
+  });
+  fb.appendChild(allPill);
+
+  cats.forEach(cat => {
+    const col  = cat.color;
+    const pill = document.createElement('button');
+    pill.className   = 'cat-pill';
+    pill.dataset.cat = cat.id;
+    pill.textContent = cat.name;
+    pill.style.cssText = `background:${col}22;color:${col};border-color:${col}55`;
+    pill.addEventListener('click', () => {
+      if (activeFilters.has(cat.id)) {
+        activeFilters.delete(cat.id);
+        pill.style.cssText = 'background:transparent;color:var(--text2);border-color:var(--border)';
+      } else {
+        activeFilters.add(cat.id);
+        pill.style.cssText = `background:${col}22;color:${col};border-color:${col}55`;
+      }
+      refreshAllMarkers();
+    });
+    fb.appendChild(pill);
+  });
+}
+
+function populateCatSelect(selectedId) {
+  const sel = document.getElementById('f-cat');
+  sel.innerHTML = '';
+  cats.forEach(cat => {
+    const opt = document.createElement('option');
+    opt.value = cat.id; opt.textContent = cat.name;
+    if (cat.id === selectedId) opt.selected = true;
+    sel.appendChild(opt);
+  });
+}
+
+// ── Image upload logic ────────────────────────────────────────────────────
+function resetImageUI() {
+  currentImgB64 = '';
+  document.getElementById('img-preview').src = '';
+  document.getElementById('img-preview-wrap').style.display = 'none';
+  document.getElementById('img-upload-area').style.display = '';
+  document.getElementById('img-file-input').value = '';
+}
+
+function showImagePreview(dataUrl) {
+  currentImgB64 = dataUrl;
+  document.getElementById('img-preview').src = dataUrl;
+  document.getElementById('img-preview-wrap').style.display = 'block';
+  document.getElementById('img-upload-area').style.display = 'none';
+}
+
+function loadImageFile(file) {
+  if (!file || !file.type.startsWith('image/')) return;
+  if (file.size > 5 * 1024 * 1024) { alert('Image must be under 5 MB.'); return; }
+  const reader = new FileReader();
+  reader.onload = e => showImagePreview(e.target.result);
+  reader.readAsDataURL(file);
+}
+
+const uploadArea = document.getElementById('img-upload-area');
+const fileInput  = document.getElementById('img-file-input');
+
+uploadArea.addEventListener('click', () => fileInput.click());
+fileInput.addEventListener('change', () => { if (fileInput.files[0]) loadImageFile(fileInput.files[0]); });
+
+uploadArea.addEventListener('dragover',  e => { e.preventDefault(); uploadArea.classList.add('drag-over'); });
+uploadArea.addEventListener('dragleave', () => uploadArea.classList.remove('drag-over'));
+uploadArea.addEventListener('drop', e => {
+  e.preventDefault(); uploadArea.classList.remove('drag-over');
+  const f = e.dataTransfer.files[0]; if (f) loadImageFile(f);
+});
+
+document.getElementById('img-remove').addEventListener('click', e => {
+  e.stopPropagation(); resetImageUI();
+});
+
+// ── Pin modal ─────────────────────────────────────────────────────────────
+function openAddPin(latlng) {
+  pendingLatLng = latlng; editingPinId = null;
+  document.getElementById('pin-modal-title').textContent = 'Add a pin';
+  ['f-title','f-desc','f-link'].forEach(id => document.getElementById(id).value = '');
+  populateCatSelect(cats[0]?.id);
+  document.getElementById('pin-delete').style.display = 'none';
+  resetImageUI();
+  document.getElementById('pin-modal-bg').style.display = 'flex';
+  setTimeout(() => document.getElementById('f-title').focus(), 50);
+}
+
+function openEditPin(pin) {
+  editingPinId = pin.id; pendingLatLng = { lat: pin.lat, lng: pin.lng };
+  document.getElementById('pin-modal-title').textContent = 'Edit pin';
+  document.getElementById('f-title').value = pin.title;
+  document.getElementById('f-desc').value  = pin.desc  || '';
+  document.getElementById('f-link').value  = pin.link  || '';
+  populateCatSelect(pin.cat);
+  document.getElementById('pin-delete').style.display = '';
+  resetImageUI();
+  if (pin.img) showImagePreview(pin.img);
+  document.getElementById('pin-modal-bg').style.display = 'flex';
+  setTimeout(() => document.getElementById('f-title').focus(), 50);
+}
+
+function closePinModal() {
+  document.getElementById('pin-modal-bg').style.display = 'none';
+}
+
+document.getElementById('pin-cancel').addEventListener('click', closePinModal);
+document.getElementById('pin-modal-bg').addEventListener('click', e => {
+  if (e.target === document.getElementById('pin-modal-bg')) closePinModal();
+});
+document.getElementById('pin-delete').addEventListener('click', async () => {
+  if (!editingPinId || !confirm('Delete this pin?')) return;
+  await storeDelete('pins', editingPinId);
+  if (markers[editingPinId]) { map.removeLayer(markers[editingPinId]); delete markers[editingPinId]; }
+  pins = pins.filter(p => p.id !== editingPinId);
+  closePinModal(); updateCount();
+});
+document.getElementById('pin-save').addEventListener('click', async () => {
+  const title = document.getElementById('f-title').value.trim();
+  if (!title) { document.getElementById('f-title').focus(); return; }
+  const pin = {
+    id:    editingPinId || ('p' + Date.now()),
+    title,
+    cat:   document.getElementById('f-cat').value,
+    desc:  document.getElementById('f-desc').value.trim(),
+    link:  document.getElementById('f-link').value.trim(),
+    img:   currentImgB64,
+    lat:   pendingLatLng.lat,
+    lng:   pendingLatLng.lng,
+  };
+  await storePut('pins', pin);
+  if (editingPinId) pins = pins.map(p => p.id === editingPinId ? pin : p);
+  else pins.push(pin);
+  addMarker(pin); closePinModal(); updateCount();
+});
+
+// ── Category manager ──────────────────────────────────────────────────────
+function openCatManager() {
+  editingCats = cats.map(c => ({ ...c }));
+  renderCatList();
+  document.getElementById('cat-modal-bg').style.display = 'flex';
+}
+function closeCatManager() {
+  document.getElementById('cat-modal-bg').style.display = 'none';
+}
+function renderCatList() {
+  const list = document.getElementById('cat-list');
+  list.innerHTML = '';
+  editingCats.forEach((cat, i) => {
+    const row = document.createElement('div'); row.className = 'cat-row';
+    const colorEl = document.createElement('input');
+    colorEl.type = 'color'; colorEl.value = cat.color; colorEl.className = 'cat-row-color';
+    colorEl.addEventListener('input', () => editingCats[i].color = colorEl.value);
+    const nameEl = document.createElement('input');
+    nameEl.type = 'text'; nameEl.value = cat.name; nameEl.className = 'cat-row-name';
+    nameEl.placeholder = 'Category name';
+    nameEl.addEventListener('input', () => editingCats[i].name = nameEl.value);
+    const delBtn = document.createElement('button');
+    delBtn.className = 'cat-row-del'; delBtn.textContent = '×'; delBtn.title = 'Remove';
+    delBtn.addEventListener('click', () => { editingCats.splice(i, 1); renderCatList(); });
+    row.appendChild(colorEl); row.appendChild(nameEl); row.appendChild(delBtn);
+    list.appendChild(row);
+  });
+}
+document.getElementById('add-cat-btn').addEventListener('click', () => {
+  const nameEl = document.getElementById('new-cat-name');
+  const colEl  = document.getElementById('new-cat-color');
+  const name   = nameEl.value.trim();
+  if (!name) { nameEl.focus(); return; }
+  editingCats.push({ id: 'cat_' + Date.now(), name, color: colEl.value });
+  nameEl.value = ''; colEl.value = '#378ADD';
+  renderCatList();
+});
+document.getElementById('new-cat-name').addEventListener('keydown', e => {
+  if (e.key === 'Enter') document.getElementById('add-cat-btn').click();
+});
+document.getElementById('cat-cancel').addEventListener('click', closeCatManager);
+document.getElementById('cat-modal-bg').addEventListener('click', e => {
+  if (e.target === document.getElementById('cat-modal-bg')) closeCatManager();
+});
+document.getElementById('cat-save').addEventListener('click', async () => {
+  const valid = editingCats.filter(c => c.name.trim());
+  if (valid.length === 0) { alert('You need at least one category.'); return; }
+  valid.forEach(c => c.name = c.name.trim());
+  await storeClear('cats');
+  for (const c of valid) await storePut('cats', c);
+  cats = valid;
+  const validIds = new Set(cats.map(c => c.id));
+  const fallback = cats[0].id;
+  for (const pin of pins) {
+    if (!validIds.has(pin.cat)) { pin.cat = fallback; await storePut('pins', pin); }
+  }
+  closeCatManager(); buildFilterBar(); refreshAllMarkers();
+});
+document.getElementById('cat-mgr-btn').addEventListener('click', openCatManager);
+
+// ── Other controls ────────────────────────────────────────────────────────
+document.getElementById('size-range').addEventListener('input', function () {
+  currentSize = parseInt(this.value);
+  document.getElementById('size-label').textContent = SIZE_LABELS[currentSize];
+  refreshAllMarkers();
+});
+document.getElementById('locate-btn').addEventListener('click', () => {
+  if (!navigator.geolocation) { alert('Geolocation not supported.'); return; }
+  navigator.geolocation.getCurrentPosition(
+    pos => map.setView([pos.coords.latitude, pos.coords.longitude], 16),
+    ()  => alert('Location access was denied.')
+  );
+});
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') { closePinModal(); closeCatManager(); }
+});
+
+// ── Toast ─────────────────────────────────────────────────────────────────
+let toastTimer;
+function showToast(msg, ms = 3500) {
+  const t = document.getElementById('toast');
+  t.textContent = msg; t.style.opacity = '1';
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.style.opacity = '0', ms);
+}
+
+// ── Init ──────────────────────────────────────────────────────────────────
+async function init() {
+  db = await openDB();
+
+  // Categories — seed defaults on first load
+  let storedCats = await storeGetAll('cats');
+  if (storedCats.length === 0) {
+    for (const c of DEFAULT_CATS) await storePut('cats', c);
+    storedCats = DEFAULT_CATS.slice();
+  }
+  cats = storedCats;
+
+  // Pins — seed demo pins if DB is empty
+  let storedPins = await storeGetAll('pins');
+  if (storedPins.length === 0) {
+    for (const p of DEMO_PINS) await storePut('pins', p);
+    storedPins = DEMO_PINS.slice();
+  }
+  pins = storedPins;
+
+  // Map
+  map = L.map('map', { zoomControl: true }).setView([DEFAULT_LAT, DEFAULT_LNG], DEFAULT_ZOOM);
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+    maxZoom: 19,
+  }).addTo(map);
+
+  // Any click on map → add pin at that location
+  map.on('click', e => {
+    if (document.getElementById('pin-modal-bg').style.display === 'flex') return;
+    if (document.getElementById('cat-modal-bg').style.display === 'flex') return;
+    openAddPin(e.latlng);
+  });
+
+  buildFilterBar();
+  refreshAllMarkers();
+  showToast('Click anywhere on the map to add a pin', 5000);
+}
+
+init();
+</script>
+</body>
+</html>
